@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { PageFlip } from 'page-flip';
 import {
   PageImageCache,
@@ -103,6 +112,7 @@ export default function BookViewer({ doc, pageCount, fileName, outline, onClose 
   const viewerRef = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const hostWrapRef = useRef<HTMLDivElement | null>(null);
+  const progressTrackRef = useRef<HTMLDivElement | null>(null);
 
   const flipRef = useRef<PageFlip | null>(null);
   const imgsRef = useRef<(HTMLImageElement | null)[]>([]);
@@ -128,6 +138,8 @@ export default function BookViewer({ doc, pageCount, fileName, outline, onClose 
   const [zoom, setZoom] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pageInput, setPageInput] = useState('');
+  const [scrub, setScrub] = useState<{ ratio: number; flipIndex: number } | null>(null);
+  const scrubbingRef = useRef(false);
   const [oddRight, setOddRight] = useState(() => {
     try {
       return localStorage.getItem(ODD_RIGHT_KEY) === '1';
@@ -135,6 +147,7 @@ export default function BookViewer({ doc, pageCount, fileName, outline, onClose 
       return false;
     }
   });
+  const totalFlipPages = pageCount + 2 + (oddRight ? 1 : 0);
 
   useEffect(() => {
     try {
@@ -441,6 +454,69 @@ export default function BookViewer({ doc, pageCount, fileName, outline, onClose 
     setPageInput('');
   };
 
+  const jumpToFlipIndex = useCallback((flipIndex: number) => {
+    const total = pageCountRef.current + 2 + (bookOddRightRef.current ? 1 : 0);
+    const target = Math.min(Math.max(0, flipIndex), total - 1);
+    flipRef.current?.turnToPage(target);
+  }, []);
+
+  const ratioFromClientX = (clientX: number): number => {
+    const rect = progressTrackRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return 0;
+    return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+  };
+
+  const flipIndexFromRatio = (ratio: number): number =>
+    Math.min(totalFlipPages - 1, Math.max(0, Math.round(ratio * (totalFlipPages - 1))));
+
+  const onTrackPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const ratio = ratioFromClientX(e.clientX);
+    scrubbingRef.current = true;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // 포인터 캡처를 지원하지 않는 환경에서는 그냥 진행한다.
+    }
+    e.preventDefault();
+    setScrub({ ratio, flipIndex: flipIndexFromRatio(ratio) });
+  };
+
+  const onTrackPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!scrubbingRef.current) return;
+    const ratio = ratioFromClientX(e.clientX);
+    setScrub({ ratio, flipIndex: flipIndexFromRatio(ratio) });
+  };
+
+  const finishScrub = (e: ReactPointerEvent<HTMLDivElement>, commit: boolean) => {
+    if (!scrubbingRef.current) return;
+    scrubbingRef.current = false;
+    const ratio = ratioFromClientX(e.clientX);
+    const target = flipIndexFromRatio(ratio);
+    setScrub(null);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    if (commit) jumpToFlipIndex(target);
+  };
+
+  const onTrackKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    let target: number | null = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+      target = Math.min(totalFlipPages - 1, currentIndexRef.current + 1);
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+      target = Math.max(0, currentIndexRef.current - 1);
+    } else if (e.key === 'Home') {
+      target = 0;
+    } else if (e.key === 'End') {
+      target = totalFlipPages - 1;
+    }
+    if (target === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    jumpToFlipIndex(target);
+  };
+
   const flatOutline = useMemo(() => {
     const flat: { title: string; page: number | null; depth: number }[] = [];
     const walk = (items: OutlineItem[], depth: number) => {
@@ -453,7 +529,6 @@ export default function BookViewer({ doc, pageCount, fileName, outline, onClose 
     return flat.slice(0, 100);
   }, [outline]);
 
-  const totalFlipPages = pageCount + 2 + (oddRight ? 1 : 0);
   const visiblePdfs: number[] = [];
   if (currentIndex > 0 && currentIndex < totalFlipPages - 1) {
     const leftPdf = flipToPdfWith(currentIndex, oddRight);
@@ -477,6 +552,21 @@ export default function BookViewer({ doc, pageCount, fileName, outline, onClose 
   }
   const progress =
     visiblePdfs.length > 0 ? Math.max(...visiblePdfs) / pageCount : currentIndex <= 0 ? 0 : 1;
+
+  const scrubLabel = useMemo(() => {
+    if (!scrub) return '';
+    const idx = scrub.flipIndex;
+    if (idx <= 0) return `표지 · 1/${pageCount}쪽`;
+    if (idx >= totalFlipPages - 1) return `뒷표지 · ${pageCount}/${pageCount}쪽`;
+    const leftPdf = flipToPdfWith(idx, oddRight);
+    const rightPdf = orientation === 'landscape' ? flipToPdfWith(idx + 1, oddRight) : null;
+    if (leftPdf === null && rightPdf === null) return '빈 페이지';
+    if (leftPdf !== null && rightPdf !== null) return `${leftPdf}–${rightPdf}쪽`;
+    return `${leftPdf ?? rightPdf}쪽`;
+  }, [scrub, pageCount, totalFlipPages, oddRight, orientation]);
+
+  const fillRatio = scrub ? scrub.ratio : progress;
+  const bubbleRatio = Math.min(0.94, Math.max(0.06, fillRatio));
 
   return (
     <section className="viewer" ref={viewerRef} aria-label="전자책 보기">
@@ -594,8 +684,29 @@ export default function BookViewer({ doc, pageCount, fileName, outline, onClose 
       </div>
 
       <footer className="viewer-bottom">
-        <div className="progress-track" aria-hidden="true">
-          <div className="progress-fill" style={{ width: `${progress * 100}%` }} />
+        <div
+          ref={progressTrackRef}
+          className={`progress-track${scrub ? ' is-scrubbing' : ''}`}
+          role="slider"
+          tabIndex={0}
+          aria-label="페이지 진행 바 (드래그해서 이동)"
+          aria-valuemin={1}
+          aria-valuemax={pageCount}
+          aria-valuenow={Math.max(1, Math.round(progress * pageCount))}
+          aria-valuetext={indicator}
+          onPointerDown={onTrackPointerDown}
+          onPointerMove={onTrackPointerMove}
+          onPointerUp={(e) => finishScrub(e, true)}
+          onPointerCancel={(e) => finishScrub(e, false)}
+          onKeyDown={onTrackKeyDown}
+        >
+          <div className="progress-fill" style={{ width: `${fillRatio * 100}%` }} />
+          <span className="progress-thumb" style={{ left: `${fillRatio * 100}%` }} aria-hidden="true" />
+          {scrub && (
+            <span className="progress-bubble" style={{ left: `${bubbleRatio * 100}%` }} aria-hidden="true">
+              {scrubLabel}
+            </span>
+          )}
         </div>
         <div className="viewer-bottom-row">
           {flatOutline.length > 0 && (
@@ -635,7 +746,7 @@ export default function BookViewer({ doc, pageCount, fileName, outline, onClose 
               이동
             </button>
           </form>
-          <p className="viewer-hint">좌우 화살표 키나 드래그로 넘겨요</p>
+          <p className="viewer-hint">좌우 화살표 키나 아래 진행 바를 드래그해서 넘겨요</p>
         </div>
       </footer>
     </section>

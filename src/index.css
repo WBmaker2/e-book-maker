@@ -547,16 +547,74 @@ summary:focus-visible {
 }
 
 .progress-track {
+  position: relative;
   height: 6px;
   border-radius: 999px;
   background: rgba(232, 220, 199, 0.18);
-  overflow: hidden;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.progress-track::before {
+  content: "";
+  position: absolute;
+  inset: -8px 0;
+}
+
+.progress-track:focus-visible {
+  outline: 2px solid var(--terracotta);
+  outline-offset: 6px;
 }
 
 .progress-fill {
   height: 100%;
+  border-radius: 999px;
   background: var(--terracotta);
   transition: width 0.3s ease;
+}
+
+.progress-track:hover .progress-fill,
+.progress-track:focus-visible .progress-fill,
+.progress-track.is-scrubbing .progress-fill {
+  transition: none;
+}
+
+.progress-thumb {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border-radius: 50%;
+  background: var(--terracotta);
+  box-shadow: 0 0 0 3px rgba(232, 220, 199, 0.22);
+  opacity: 0;
+  transform: translateY(-50%) scale(0.6);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  pointer-events: none;
+}
+
+.progress-track:hover .progress-thumb,
+.progress-track:focus-visible .progress-thumb,
+.progress-track.is-scrubbing .progress-thumb {
+  opacity: 1;
+  transform: translateY(-50%) scale(1);
+}
+
+.progress-bubble {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 220, 199, 0.25);
+  background: rgba(46, 33, 24, 0.94);
+  color: #f4e9d6;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .viewer-bottom-row {
@@ -708,6 +766,7 @@ summary:focus-visible {
 
   .page-img,
   .progress-fill,
+  .progress-thumb,
   .btn {
     transition: none;
   }
